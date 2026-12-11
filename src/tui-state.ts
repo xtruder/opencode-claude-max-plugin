@@ -17,7 +17,7 @@ export function createUsageStore(intervalMs = 60_000, io = defaults, credentials
   const controller = new AbortController()
   const unavailable = (message: string) =>
     setStatus(usage() ? `Showing cached usage. ${message}` : message)
-  const refresh = (): Promise<void> => {
+  const refresh = (force = false): Promise<void> => {
     if (disposed) return Promise.resolve()
     if (pending) return pending
     pending = (async () => {
@@ -25,7 +25,7 @@ export function createUsageStore(intervalMs = 60_000, io = defaults, credentials
         const cache = io.read()
         const cached = bestUsageFromCache(cache)
         if (cached) setUsage(cached)
-        if (!shouldFetchApi(cache)) {
+        if (!shouldFetchApi(cache, force)) {
           if (cache.apiRateLimitUntil > Date.now()) unavailable("Rate limited; retrying later.")
           else setStatus(cached ? "ready" : "Usage temporarily unavailable; retrying later.")
           return
