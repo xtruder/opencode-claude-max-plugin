@@ -67,6 +67,8 @@ export interface UsageCache {
   headers: HeaderUsage | null
   /** When the cache was last written (epoch ms) */
   updatedAt: number
+  /** When `headers` was last written (epoch ms, 0/absent = unknown, older caches) */
+  headersUpdatedAt?: number
   /** When the API was last successfully fetched (epoch ms, 0 = never) */
   apiFetchedAt: number
   /** When the API rate limit expires (epoch ms, 0 = not rate limited) */
@@ -187,7 +189,7 @@ export function writeUsageCache(update: Partial<UsageCache>): void {
  */
 export function persistCachedUsage(): void {
   if (cachedUsage.fiveHourUtil == null && cachedUsage.sevenDayUtil == null) return
-  writeUsageCache({ headers: { ...cachedUsage } })
+  writeUsageCache({ headers: { ...cachedUsage }, headersUpdatedAt: Date.now() })
 }
 
 // ─── Usage API ───────────────────────────────────────────────────────
@@ -261,11 +263,31 @@ export function headerUsageToUsageData(h: HeaderUsage): UsageData {
   }
 }
 
+const resetMs = (window: UsageWindow | null) =>
+  window?.resets_at ? Date.parse(window.resets_at) || 0 : 0
+
+/**
+ * Pick the newer of the header and API views of one window. Headers are only
+ * written when inference succeeds, so after a limit is hit they stay frozen at
+ * the over-limit value; an API response fetched later, or one that reports a
+ * later reset (a new window, e.g. after an early reset), wins over them.
+ */
+function newerWindow(
+  fromHeaders: UsageWindow | null,
+  fromApi: UsageWindow | null,
+  cache: UsageCache,
+): UsageWindow | null {
+  if (!fromHeaders || !fromApi) return fromHeaders ?? fromApi
+  if (cache.apiFetchedAt > (cache.headersUpdatedAt ?? 0)) return fromApi
+  if (resetMs(fromApi) > resetMs(fromHeaders) + 60_000) return fromApi
+  return fromHeaders
+}
+
 /**
  * Get the best available UsageData from the cache by merging both sources.
- * - Headers provide the freshest 5h/7d numbers (updated every inference call)
+ * - Headers provide 5h/7d numbers on every successful inference call
  * - API provides per-model breakdown and extra usage (updated less frequently)
- * When both exist, header 5h/7d values override API values since they're fresher.
+ * For 5h/7d the newer source wins (see newerWindow).
  */
 export function bestUsageFromCache(cache: UsageCache): UsageData | null {
   if (!cache.api && !cache.headers) return null
@@ -276,10 +298,9 @@ export function bestUsageFromCache(cache: UsageCache): UsageData | null {
   if (!fromApi) return fromHeaders
   if (!fromHeaders) return fromApi
 
-  // Merge: use fresh header data for 5h/7d, API data for everything else
   return {
-    five_hour: fromHeaders.five_hour ?? fromApi.five_hour,
-    seven_day: fromHeaders.seven_day ?? fromApi.seven_day,
+    five_hour: newerWindow(fromHeaders.five_hour, fromApi.five_hour, cache),
+    seven_day: newerWindow(fromHeaders.seven_day, fromApi.seven_day, cache),
     seven_day_sonnet: fromApi.seven_day_sonnet,
     seven_day_opus: fromApi.seven_day_opus,
     seven_day_oauth_apps: fromApi.seven_day_oauth_apps,
@@ -293,14 +314,23 @@ const API_TTL_MS = 5 * 60_000
 
 /**
  * Check if the API should be called.
- * Returns true when not rate limited AND either never fetched or TTL expired.
+ * Returns true when not rate limited AND one of: `force` (an explicit /usage),
+ * never fetched, a known reset time has passed since the last fetch, or the
+ * TTL expired.
  */
-export function shouldFetchApi(cache: UsageCache): boolean {
+export function shouldFetchApi(cache: UsageCache, force = false): boolean {
+  const now = Date.now()
   // Respect rate limit backoff
-  if (cache.apiRateLimitUntil && Date.now() < cache.apiRateLimitUntil) return false
-  // Fetch if never fetched or TTL expired
-  if (!cache.apiFetchedAt) return true
-  return Date.now() - cache.apiFetchedAt > API_TTL_MS
+  if (cache.apiRateLimitUntil && now < cache.apiRateLimitUntil) return false
+  if (force || !cache.apiFetchedAt) return true
+  const resets = [
+    resetMs(cache.api?.five_hour ?? null),
+    resetMs(cache.api?.seven_day ?? null),
+    (cache.headers?.fiveHourReset ?? 0) * 1000,
+    (cache.headers?.sevenDayReset ?? 0) * 1000,
+  ]
+  if (resets.some((reset) => reset > cache.apiFetchedAt && reset <= now)) return true
+  return now - cache.apiFetchedAt > API_TTL_MS
 }
 
 /**

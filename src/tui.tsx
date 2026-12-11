@@ -77,7 +77,7 @@ export function UsageView(props: {
         <text fg={props.theme.text.muted}>No usage windows available.</text>
       </Show>
       <Show when={props.detail}>
-        <text fg={props.theme.text.muted}>Esc to close · /usage refreshes (API cache: 5m)</text>
+        <text fg={props.theme.text.muted}>Esc to close · /usage refreshes now</text>
       </Show>
     </box>
   )
@@ -107,7 +107,7 @@ export default {
               palette: true,
               slash: { name: "usage" },
               run() {
-                void store.refresh()
+                void store.refresh(true)
                 ctx.ui.dialog.show(() => <UsageView store={store} theme={ctx.theme} detail />)
               },
             },

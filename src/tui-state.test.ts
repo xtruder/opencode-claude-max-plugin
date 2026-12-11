@@ -1,7 +1,12 @@
 import { setTimeout as sleep } from "node:timers/promises"
 import { expect, test } from "vitest"
 import { createUsageStore } from "./tui-state.ts"
-import { headerUsageToUsageData, type UsageCache } from "./usage.ts"
+import {
+  bestUsageFromCache,
+  headerUsageToUsageData,
+  shouldFetchApi,
+  type UsageCache,
+} from "./usage.ts"
 
 test("polling survives errors, labels stale data, and stops on disposal", async () => {
   let calls = 0
@@ -131,4 +136,54 @@ test("loads usage once, shares concurrent refreshes, and caches the result", asy
   await store.refresh()
   expect(calls).toBe(1)
   store.dispose()
+})
+
+test("an API fetch after a usage reset wins over stale over-limit headers", () => {
+  const now = Date.now()
+  const cache = empty()
+  cache.headers = { fiveHourUtil: 1.02, fiveHourReset: Math.floor((now + 600_000) / 1000) }
+  cache.headersUpdatedAt = now - 60_000
+  cache.api = headerUsageToUsageData({
+    fiveHourUtil: 0,
+    fiveHourReset: Math.floor((now + 5 * 3_600_000) / 1000),
+  })
+  cache.apiFetchedAt = now
+  expect(bestUsageFromCache(cache)?.five_hour?.utilization).toBe(0)
+})
+
+test("headers newer than the API fetch still win during normal use", () => {
+  const now = Date.now()
+  const reset = Math.floor((now + 3_600_000) / 1000)
+  const cache = empty()
+  cache.api = headerUsageToUsageData({ fiveHourUtil: 0.1, fiveHourReset: reset })
+  cache.apiFetchedAt = now - 60_000
+  cache.headers = { fiveHourUtil: 0.3, fiveHourReset: reset }
+  cache.headersUpdatedAt = now
+  expect(bestUsageFromCache(cache)?.five_hour?.utilization).toBe(30)
+})
+
+test("an API window with a later reset wins over undated headers from an older window", () => {
+  const now = Date.now()
+  const cache = empty()
+  cache.headers = { fiveHourUtil: 1, fiveHourReset: Math.floor((now + 600_000) / 1000) }
+  cache.api = headerUsageToUsageData({
+    fiveHourUtil: 0.05,
+    fiveHourReset: Math.floor((now + 5 * 3_600_000) / 1000),
+  })
+  cache.apiFetchedAt = now - 120_000
+  cache.headersUpdatedAt = now
+  expect(bestUsageFromCache(cache)?.five_hour?.utilization).toBe(5)
+})
+
+test("the API is refetched once a known reset passes, and /usage forces a refetch", () => {
+  const now = Date.now()
+  const cache = empty()
+  cache.apiFetchedAt = now - 60_000
+  cache.api = headerUsageToUsageData({ fiveHourUtil: 1 })
+  expect(shouldFetchApi(cache)).toBe(false)
+  expect(shouldFetchApi(cache, true)).toBe(true)
+  cache.api.five_hour!.resets_at = new Date(now - 1_000).toISOString()
+  expect(shouldFetchApi(cache)).toBe(true)
+  cache.apiRateLimitUntil = now + 60_000
+  expect(shouldFetchApi(cache, true)).toBe(false)
 })
