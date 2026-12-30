@@ -58,6 +58,10 @@ test("Vite builds the three Node ESM entrypoints with external runtime dependenc
   expect(output).toMatch(/from ["']@anthropic-ai\/sdk["']/)
   expect(output).not.toMatch(/solid-js\/web|react\/jsx-runtime|document\.createElement/)
   for (const name of [
+    "claudecode-system-fable52",
+    "claudecode-system-opus55",
+    "claudecode-system-opus56",
+    "claudecode-system-sonnet56",
     "claudecode-system-haiku55",
     "claudecode-system-sonnet5",
     "claudecode-system-opus5",

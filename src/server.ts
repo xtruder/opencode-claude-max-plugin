@@ -1,6 +1,7 @@
 import type { Plugin } from "@opencode/plugin"
 import { FILE_TOOL_GUIDANCE, registerFileToolReminders } from "./file-tool-guidance.ts"
 import { buildPluginModels, PROVIDER_ID, resolveAuth, selectClaudePromptForModel } from "./index.ts"
+import { CREDITS_REQUIRED_MESSAGE } from "./model.ts"
 
 // Claude Code's shell keeps its working directory between calls, while OpenCode
 // starts every shell call in the session directory. Models trained on Claude
@@ -94,6 +95,15 @@ export default {
         event.options.maxTokens ??= 64_000
         // Tool names and billing/identity blocks are handled bidirectionally by
         // the existing AI SDK model. Doing it again here breaks tool execution.
+      },
+      { providerID: PROVIDER_ID },
+    )
+    await ctx.session.hook(
+      "retry",
+      (event) => {
+        // OpenCode drops the structured Anthropic error code. Match only our
+        // own translated error so transient 429s retain the host retry policy.
+        if (event.error.message === CREDITS_REQUIRED_MESSAGE) event.decision = { retry: false }
       },
       { providerID: PROVIDER_ID },
     )

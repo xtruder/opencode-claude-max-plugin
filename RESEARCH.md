@@ -2,7 +2,20 @@
 
 This document summarizes the findings from reverse-engineering Claude Code's request format, authentication, and internal structure to build a compatible OpenCode provider.
 
-Last updated: 2026-07-26
+Last updated: 2026-12-30
+
+## Release verification (2026-12-30)
+
+- **Opus and Sonnet 5.6:** Live tests on OpenCode 2.6.7 confirmed tool use, thinking signature replay and cache hits across turns.
+- **Fable 5.2:** `credits_required` blocked generation. Neither the SDK nor OpenCode retried.
+
+## Opus 5.6, Sonnet 5.6 and Fable 5.2 (2026-12-24)
+
+[Model IDs and limits](https://platform.claude.com/docs/en/models/overview) and [pricing](https://platform.claude.com/docs/en/about-claude/pricing) were checked against Anthropic's catalog. All three have 1M context and 128K output. Claude Code 2.1.358 sent medium effort on each. All 44 Messages requests captured with `claude -p` across the eleven models reported `x-stainless-package-version: 0.128.0`, matching the installed SDK and package pin. Compare first attempts: the capture proxy's deliberate HTTP 400 causes the CLI to retry with fewer beta flags.
+
+The distilled prompts now include project privacy and revised context guidance. Opus 5.5 and Sonnet 5.5 diverged: Opus adds game guidance. Opus 5.6 and Sonnet 5.6 differ in their closing instructions. Fable 5.2 replaces 5.1's writing section with finishing-work guidance; its CLI-specific Edit exception and memory instructions do not apply to OpenCode. The hook still appends native editing and shell working-directory guidance.
+
+Live standalone OpenCode tests confirmed the exact distilled prompt prefix on each main agent request. Opus 5.6 and Sonnet 5.6 each returned their own model ID, called Read, accepted the tool result and returned the expected directory name. Fable 5.2 returned HTTP 429 with `error.details.error_code: credits_required` before inference. The provider suppresses SDK retries and reports the credit requirement separately from subscription exhaustion. The December 30 verification above covers the subsequent OpenCode retry fix.
 
 ## Shell edits and missing inline diffs (2026-11-14)
 
@@ -225,47 +238,26 @@ This was discovered by intercepting Claude Code's request via an HTTP proxy, the
 
 These are the exact headers Claude Code sends, in order of discovery importance:
 
-| Header                                      | Value                                    | Purpose                           |
-| ------------------------------------------- | ---------------------------------------- | --------------------------------- |
-| `authorization`                             | `Bearer sk-ant-oat01-...`                | OAuth authentication              |
-| `anthropic-beta`                            | See below                                | Feature flags (order matters)     |
-| `anthropic-version`                         | `2023-06-01`                             | API version                       |
-| `user-agent`                                | `claude-cli/2.1.286 (external, sdk-cli)` | Client identification             |
-| `x-app`                                     | `cli`                                    | Application type                  |
-| `anthropic-dangerous-direct-browser-access` | `true`                                   | Bypass browser restriction        |
-| `x-stainless-package-version`               | `0.128.0`                                | SDK version bundled by CC 2.1.295 |
-| `content-type`                              | `application/json`                       | Standard                          |
+| Header                                      | Value                                    | Purpose                       |
+| ------------------------------------------- | ---------------------------------------- | ----------------------------- |
+| `authorization`                             | `Bearer sk-ant-oat01-...`                | OAuth authentication          |
+| `anthropic-beta`                            | See below                                | Feature flags (order matters) |
+| `anthropic-version`                         | `2023-06-01`                             | API version                   |
+| `user-agent`                                | `claude-cli/2.1.358 (external, sdk-cli)` | Client identification         |
+| `x-app`                                     | `cli`                                    | Application type              |
+| `anthropic-dangerous-direct-browser-access` | `true`                                   | Bypass browser restriction    |
+| `x-stainless-package-version`               | `0.128.0`                                | SDK reported by CC 2.1.358    |
+| `content-type`                              | `application/json`                       | Standard                      |
 
 ### Beta Flags
 
-Claude Code 2.1.286 sends these flags on a normal Opus 5.5 OAuth inference request:
+Claude Code 2.1.358 sends the following first-attempt flags for Opus 5.6, Sonnet 5.6, Fable 5.2, Opus 5.5, Sonnet 5.5 and Fable 5.1:
 
 ```
-claude-code-20250219,oauth-2025-04-20,interleaved-thinking-2025-05-14,thinking-token-count-2026-05-13,context-management-2025-06-27,prompt-caching-scope-2026-01-05,mid-conversation-system-2026-04-07,per-turn-control-2026-07-01,mid-conversation-tool-changes-2026-07-01,advisor-tool-2026-03-01,effort-2025-11-24,extended-cache-ttl-2025-04-11
+claude-code-20250219,oauth-2025-04-20,interleaved-thinking-2025-05-14,context-management-2025-06-27,per-turn-control-2026-07-01,mid-conversation-tool-changes-2026-07-01,inline-tools-2026-09-15,advisor-tool-2026-03-01,thinking-token-count-2026-05-13,advanced-tool-use-2025-11-20,effort-2025-11-24,fallback-credit-2026-06-01,extended-cache-ttl-2025-04-11
 ```
 
-For Haiku 5.5 (captured from 2.1.295) it moves `claude-code-20250219` right after `mid-conversation-system-2026-04-07`; the remaining flags match Opus 5.5. `fallback-credit-2026-06-01` is no longer part of the normal set; the plugin sends it only alongside `server-side-fallback-2026-07-01` when a request carries a `fallbacks` chain or echoes a `fallback` block. `src/index.test.ts` pins the exact per-model strings from 2.1.286 captures.
-
-| Flag                              | Purpose                                                                           |
-| --------------------------------- | --------------------------------------------------------------------------------- |
-| `claude-code-20250219`            | Claude Code feature gate                                                          |
-| `oauth-2025-04-20`                | Enables OAuth Bearer token authentication                                         |
-| `interleaved-thinking-2025-05-14` | Extended/adaptive thinking                                                        |
-| `thinking-token-count-2026-05-13` | `estimated_tokens` in `thinking_delta` stream events (progress hint when omitted) |
-| `context-management-2025-06-27`   | Context window management                                                         |
-| `prompt-caching-scope-2026-01-05` | Prompt caching with scope/TTL                                                     |
-| `advisor-tool-2026-03-01`         | Server-side `advisor_20260301` tool                                               |
-| `extended-cache-ttl-2025-04-11`   | Enables `ttl: "1h"` on cache_control blocks                                       |
-
-Model-conditional flags (added in `wrappedFetch` based on body model field):
-
-| Flag                                       | Models                                        | Purpose                                             |
-| ------------------------------------------ | --------------------------------------------- | --------------------------------------------------- |
-| `effort-2025-11-24`                        | All registered models                         | `output_config.effort`                              |
-| `mid-conversation-system-2026-04-07`       | Opus 4.8+ / Sonnet 5+ / Fable 5+ / Haiku 5.5  | Allows `role: "system"` messages mid-conversation   |
-| `per-turn-control-2026-07-01`              | Opus 5.5 / Sonnet 5.5 / Haiku 5.5 / Fable 5.1 | Sent by Claude Code since at least 2.1.280          |
-| `mid-conversation-tool-changes-2026-07-01` | Opus 4.8+ / Fable 5+ / Haiku 5.5 (not Sonnet) | Sent by Claude Code since at least 2.1.280          |
-| `context-1m-2025-08-07`                    | When body > 600K chars                        | Long-context routing (only for very large requests) |
+Haiku 5.5 moves `claude-code-20250219` after context management and omits fallback credit. Opus 5 and Fable 5 omit per-turn control. Opus 4.8 also omits fallback credit. Sonnet 5 additionally omits mid-conversation tool changes and inline tools. `src/index.test.ts` pins the first-attempt headers. The plugin adds server-side fallback and fallback credit when sending a fallback chain or replaying a fallback block, and adds `context-1m-2025-08-07` only above 600K characters.
 
 The `oauth-2025-04-20` flag alone is NOT sufficient for subscription model access — the billing system block is also required.
 
@@ -363,11 +355,11 @@ Live OAuth verification through the logging proxy returned HTTP 200 from `claude
 
 ### Claude Sonnet 5.5 (2026-09-28)
 
-Sonnet 5.5 (`claude-sonnet-5-5`) keeps Sonnet 5's 1M context, 128K output, tokenizer, and $2/$10 pricing ($0.20 cache reads). Adaptive thinking is on by default but not always-on: its lowest setting is `thinking: {"type": "between_tools"}`, and `"disabled"` returns HTTP 400. Forced tool choice (`any` / `tool`) also returns 400. Server-side `fallbacks: "default"` retries `cyber` and `frontier_llm` declines on Sonnet 5.
+Sonnet 5.5 (`claude-sonnet-5-5`) keeps Sonnet 5's 1M context, 128K output, tokenizer, and $2/$10 pricing (cache reads dropped to $0.10 per million on October 7, 2026). Adaptive thinking is on by default but not always-on: its lowest setting is `thinking: {"type": "between_tools"}`, and `"disabled"` returns HTTP 400. Forced tool choice (`any` / `tool`) also returns 400. Server-side `fallbacks: "default"` retries `cyber` and `frontier_llm` declines on Sonnet 5.
 
 The API default effort is `high`, but Claude Code 2.1.286 sends `output_config.effort: "medium"`, and Anthropic recommends `medium` for agentic coding, so the plugin defaults to `medium`. Claude Code 2.1.283 does not know the model ID and silently routes to Opus 5.5; 2.1.286 sends it correctly with `cc_version=2.1.286.ee5`, which the plugin now reports.
 
-Claude Code sends Sonnet 5.5 the condensed Opus 5 harness without `# Delivering work` and `# Corrections`. It adds a `<pasted_content>` harness bullet, session, memory, and model-ID environment sections. `src/claudecode-system-sonnet55.txt` drops the cyber-safety directive, the pasted-content bullet, and the CLI-only session/memory/environment sections. Claude Code 2.1.280 and 2.1.286 send Opus 5.5 this byte-identical prompt, so both models use this file.
+Claude Code sends Sonnet 5.5 the condensed Opus 5 harness without `# Delivering work` and `# Corrections`. It adds a `<pasted_content>` harness bullet, session, memory, and model-ID environment sections. `src/claudecode-system-sonnet55.txt` drops the cyber-safety directive, the pasted-content bullet, and the CLI-only session/memory/environment sections. Claude Code 2.1.280 and 2.1.286 send Opus 5.5 this byte-identical prompt, so both models used this file until the 2.1.358 refresh.
 
 Sonnet 5.5 thinking blocks are bound to the conversation prefix: replaying one after an edit to `system`, `tools`, or earlier messages returns 400 on accounts created after 2026-08-31. OpenCode replays them append-only, so live multi-step runs pass this check.
 
@@ -620,7 +612,11 @@ The Opus 4.7/Sonnet/Haiku prompts are byte-identical except for two lines (model
 **Our implementation** branches in `experimental.chat.system.transform` on `input.model.id`:
 
 - `claude-haiku-5-5` → `claudecode-system-haiku55.txt` (Sonnet 5.5 harness + turn-completion paragraphs)
-- `claude-sonnet-5-5`, `claude-opus-5-5` → `claudecode-system-sonnet55.txt` (condensed harness)
+- `claude-sonnet-5-5` → `claudecode-system-sonnet55.txt`
+- `claude-opus-5-5` → `claudecode-system-opus55.txt`
+- `claude-sonnet-5-6` → `claudecode-system-sonnet56.txt`
+- `claude-opus-5-6` → `claudecode-system-opus56.txt`
+- `claude-fable-5-2` → `claudecode-system-fable52.txt`
 - `claude-sonnet-5` → `claudecode-system-sonnet5.txt` (long-form harness)
 - `claude-opus-5` → `claudecode-system-opus5.txt` (delivery + corrections guidance)
 - `claude-fable-5-1` → `claudecode-system-fable51.txt` (delivery + final-message writing rules)

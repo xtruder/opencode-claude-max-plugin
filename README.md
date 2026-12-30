@@ -73,17 +73,20 @@ Registered models (each row is a separate selectable entry):
 | Claude Haiku 5.5  | `claude-haiku-5-5`  |
 | Claude Sonnet 5   | `claude-sonnet-5`   |
 | Claude Sonnet 5.5 | `claude-sonnet-5-5` |
+| Claude Sonnet 5.6 | `claude-sonnet-5-6` |
 | Claude Opus 4.8   | `claude-opus-4-8`   |
 | Claude Opus 5     | `claude-opus-5`     |
 | Claude Opus 5.5   | `claude-opus-5-5`   |
+| Claude Opus 5.6   | `claude-opus-5-6`   |
 | Claude Fable 5    | `claude-fable-5`    |
 | Claude Fable 5.1  | `claude-fable-5-1`  |
+| Claude Fable 5.2  | `claude-fable-5-2`  |
 
 [Claude Opus 5](https://platform.claude.com/docs/en/models/opus-5/overview) remains available as a legacy model; it is not an alias for [Opus 5.5](https://platform.claude.com/docs/en/models/opus-5-5/overview). Anthropic names it “Claude Opus 5”, not “Claude Opus 5.0”.
 
 Haiku 4.5, Sonnet 4.6, Opus 4.6 (including the `-1m` variant), and Opus 4.7 are no longer registered by this plugin. Select a supported model when continuing sessions that used them.
 
-Registration does not guarantee account access to a model. Use these OpenCode IDs rather than dated API aliases.
+Fable 5.2 may require usage credits even when other models work on your subscription. Registration does not guarantee account access to a model. Use these OpenCode IDs rather than dated API aliases.
 
 ### Model settings
 

@@ -2,11 +2,15 @@ import type { LanguageModelV3 } from "@ai-sdk/provider"
 import Anthropic from "@anthropic-ai/sdk"
 import CLAUDE_FABLE5_SYSTEM_PROMPT from "./claudecode-system-fable5.txt"
 import CLAUDE_FABLE51_SYSTEM_PROMPT from "./claudecode-system-fable51.txt"
+import CLAUDE_FABLE52_SYSTEM_PROMPT from "./claudecode-system-fable52.txt"
 import CLAUDE_HAIKU55_SYSTEM_PROMPT from "./claudecode-system-haiku55.txt"
 import CLAUDE_NEW_SYSTEM_PROMPT from "./claudecode-system-new.txt"
 import CLAUDE_OPUS5_SYSTEM_PROMPT from "./claudecode-system-opus5.txt"
+import CLAUDE_OPUS55_SYSTEM_PROMPT from "./claudecode-system-opus55.txt"
+import CLAUDE_OPUS56_SYSTEM_PROMPT from "./claudecode-system-opus56.txt"
 import CLAUDE_SONNET5_SYSTEM_PROMPT from "./claudecode-system-sonnet5.txt"
 import CLAUDE_SONNET55_SYSTEM_PROMPT from "./claudecode-system-sonnet55.txt"
+import CLAUDE_SONNET56_SYSTEM_PROMPT from "./claudecode-system-sonnet56.txt"
 import { getCachedCredentials, readClaudeCredentials } from "./credentials.ts"
 import { AnthropicSDKModel, FALLBACK_BETAS_HEADER } from "./model.ts"
 import { cachedUsage, persistCachedUsage } from "./usage.ts"
@@ -22,20 +26,18 @@ export const CLAUDE_CODE_FABLE51_SYSTEM_PROMPT = CLAUDE_FABLE51_SYSTEM_PROMPT
 /**
  * Select the Claude Code system prompt that matches the given model.
  *
- * Claude Code ships per-model prompts. Sonnet 5.5 and Opus 5.5 share the
- * condensed harness without delivery and correction guidance; Haiku 5.5 gets
- * that harness plus paragraphs on finishing work within a turn; Sonnet 5 gets
- * its long-form harness; Opus 5 gets its condensed scope, delivery, and
- * correction guidance; Fable 5.1 gets delivery guidance and strict
- * final-message writing rules; Fable 5 gets its communication guidance;
- * Opus 4.8 gets the shorter earlier harness. Unknown models get the latest
- * shared harness.
+ * Claude Code 2.1.358 sends distinct prompts even for minor releases.
+ * Check these before the broader family matches below.
  */
 export function selectClaudePromptForModel(modelId: string): string {
+  if (modelId.includes("fable-5-2")) return CLAUDE_FABLE52_SYSTEM_PROMPT
+  if (modelId.includes("opus-5-5")) return CLAUDE_OPUS55_SYSTEM_PROMPT
+  if (modelId.includes("opus-5-6")) return CLAUDE_OPUS56_SYSTEM_PROMPT
+  if (modelId.includes("sonnet-5-6")) return CLAUDE_SONNET56_SYSTEM_PROMPT
   if (modelId.includes("haiku-5-5")) {
     return CLAUDE_HAIKU55_SYSTEM_PROMPT
   }
-  if (modelId.includes("sonnet-5-5") || modelId.includes("opus-5-5")) {
+  if (modelId.includes("sonnet-5-5")) {
     return CLAUDE_SONNET55_SYSTEM_PROMPT
   }
   if (modelId.includes("sonnet-5")) {
@@ -60,10 +62,10 @@ export function selectClaudePromptForModel(modelId: string): string {
  * Claude Code CLI version to impersonate in the user-agent. The billing
  * block in model.ts must report the same version.
  */
-const CLAUDE_CODE_VERSION = "2.1.286"
+const CLAUDE_CODE_VERSION = "2.1.358"
 
 /**
- * @anthropic-ai/sdk version bundled with Claude Code 2.1.295, sent as
+ * @anthropic-ai/sdk version reported by Claude Code 2.1.358, sent as
  * x-stainless-package-version. Keep the package.json pin in sync.
  */
 const CLAUDE_CODE_SDK_VERSION = "0.128.0"
@@ -72,7 +74,7 @@ const CLAUDE_CODE_SDK_VERSION = "0.128.0"
  * Beta flags that Claude Code sends on every OAuth request.
  * Order and exact values must match what Claude Code sends.
  *
- * Captured from Claude Code 2.1.286. Model-conditional flags are appended in
+ * Captured from Claude Code 2.1.358. Model-conditional flags are appended in
  * wrappedFetch so their order matches the CLI.
  *   - thinking-token-count-2026-05-13: estimated_tokens in thinking_delta
  *     stream events (progress hint when display="omitted")
@@ -81,32 +83,44 @@ const OAUTH_BETAS = [
   "claude-code-20250219",
   "oauth-2025-04-20",
   "interleaved-thinking-2025-05-14",
-  "thinking-token-count-2026-05-13",
   "context-management-2025-06-27",
-  "prompt-caching-scope-2026-01-05",
 ]
 
-/** Claude Code moves its own gate after mid-conversation-system for Haiku. */
+/** Claude Code moves its own gate after context-management for Haiku. */
 const HAIKU_OAUTH_BETAS = OAUTH_BETAS.slice(1)
 
 /**
- * Model-conditional OAuth flags in the order Claude Code 2.1.286 appends
+ * Model-conditional OAuth flags in the order Claude Code 2.1.358 appends
  * them after the base flags.
  */
 function modelOAuthBetas(model: string): string[] {
   const isClaude5 = ["opus-4-8", "opus-5", "sonnet-5", "fable-5", "haiku-5"].some((m) =>
     model.includes(m),
   )
-  const isLatest = ["opus-5-5", "sonnet-5-5", "haiku-5-5", "fable-5-1"].some((m) =>
-    model.includes(m),
-  )
+  const isLatest = [
+    "opus-5-6",
+    "sonnet-5-6",
+    "fable-5-2",
+    "opus-5-5",
+    "sonnet-5-5",
+    "haiku-5-5",
+    "fable-5-1",
+  ].some((m) => model.includes(m))
   return [
-    ...(isClaude5 ? ["mid-conversation-system-2026-04-07"] : []),
     ...(model.includes("haiku") ? ["claude-code-20250219"] : []),
     ...(isLatest ? ["per-turn-control-2026-07-01"] : []),
-    ...(isClaude5 && !model.includes("sonnet") ? ["mid-conversation-tool-changes-2026-07-01"] : []),
+    ...(isLatest || (isClaude5 && !model.includes("sonnet"))
+      ? ["mid-conversation-tool-changes-2026-07-01", "inline-tools-2026-09-15"]
+      : []),
     "advisor-tool-2026-03-01",
+    "thinking-token-count-2026-05-13",
+    "advanced-tool-use-2025-11-20",
     "effort-2025-11-24",
+    ...((isLatest && !model.includes("haiku")) ||
+    model.includes("opus-5") ||
+    model.includes("fable-5")
+      ? ["fallback-credit-2026-06-01"]
+      : []),
     "extended-cache-ttl-2025-04-11",
   ]
 }
@@ -130,6 +144,8 @@ const API_KEY_COSTS = {
   opus: { input: 5.0, output: 25.0, cache_read: 0.5, cache_write: 6.25 },
   opus55: { input: 4.0, output: 20.0, cache_read: 0.2, cache_write: 5.0 },
   fable: { input: 10.0, output: 50.0, cache_read: 1.0, cache_write: 12.5 },
+  sonnet55: { input: 2, output: 10, cache_read: 0.1, cache_write: 2.5 },
+  fable52: { input: 8, output: 40, cache_read: 0.2, cache_write: 10 },
   fable51: { input: 10.0, output: 50.0, cache_read: 0.25, cache_write: 12.5 },
 } as const
 
@@ -149,161 +165,41 @@ export function buildPluginModels(isOAuth: boolean) {
     },
   }
 
+  const model = (
+    name: string,
+    tier: keyof typeof API_KEY_COSTS,
+    effort = "medium",
+    refusalFallback: string | null = "default",
+    temperature = false,
+  ) => ({
+    name,
+    reasoning: true,
+    tool_call: true,
+    attachment: true,
+    temperature,
+    limit: { context: 1_000_000, output: 128_000 },
+    cost: cost(tier),
+    modalities: {
+      input: ["text", "image", "pdf"] as Array<"text" | "image" | "pdf">,
+      output: ["text"] as Array<"text">,
+    },
+    options: refusalFallback === null ? { effort } : { effort, refusalFallback },
+    ...effortVariants,
+  })
+
   return {
-    /**
-     * Haiku 5.5 (added in Claude Code 2.1.293) shares Sonnet 5.5's limits and
-     * medium default effort. Prompts over 100K tokens are billed at 5x the
-     * listed API-key rates.
-     */
-    "claude-haiku-5-5": {
-      name: "Claude Haiku 5.5",
-      reasoning: true,
-      tool_call: true,
-      attachment: true,
-      temperature: false,
-      limit: { context: 1_000_000, output: 128_000 },
-      cost: cost("haiku55"),
-      modalities: {
-        input: ["text", "image", "pdf"] as Array<"text" | "image" | "pdf">,
-        output: ["text"] as Array<"text">,
-      },
-      options: { effort: "medium", refusalFallback: "default" },
-      ...effortVariants,
-    },
-    "claude-sonnet-5": {
-      name: "Claude Sonnet 5",
-      reasoning: true,
-      tool_call: true,
-      attachment: true,
-      temperature: false,
-      limit: { context: 1_000_000, output: 128_000 },
-      cost: cost("sonnet5"),
-      modalities: {
-        input: ["text", "image", "pdf"] as Array<"text" | "image" | "pdf">,
-        output: ["text"] as Array<"text">,
-      },
-      options: { effort: "high" },
-      ...effortVariants,
-    },
-    /**
-     * Sonnet 5.5 (released 2026-09-28) shares Sonnet 5's limits and pricing.
-     * The API defaults to high effort, but Claude Code 2.1.286 sends medium
-     * and Anthropic recommends medium for agentic coding on this model.
-     */
-    "claude-sonnet-5-5": {
-      name: "Claude Sonnet 5.5",
-      reasoning: true,
-      tool_call: true,
-      attachment: true,
-      temperature: false,
-      limit: { context: 1_000_000, output: 128_000 },
-      cost: cost("sonnet5"),
-      modalities: {
-        input: ["text", "image", "pdf"] as Array<"text" | "image" | "pdf">,
-        output: ["text"] as Array<"text">,
-      },
-      options: { effort: "medium", refusalFallback: "default" },
-      ...effortVariants,
-    },
-    "claude-opus-4-8": {
-      name: "Claude Opus 4.8",
-      reasoning: true,
-      tool_call: true,
-      attachment: true,
-      temperature: true,
-      limit: { context: 1_000_000, output: 128_000 },
-      cost: cost("opus"),
-      modalities: {
-        input: ["text", "image", "pdf"] as Array<"text" | "image" | "pdf">,
-        output: ["text"] as Array<"text">,
-      },
-      options: { effort: "medium" },
-      ...effortVariants,
-    },
-    /**
-     * Opus 5 — Anthropic's latest Opus model (released 2026-07-24).
-     *
-     * 1M context, 128K output, and $5/$25 per MTok. Adaptive thinking is on
-     * by default and supports low/medium/high/xhigh/max effort. Opus 5's
-     * safety classifiers can decline requests, so use Anthropic's default
-     * server-side fallback routing unless explicitly disabled.
-     */
-    "claude-opus-5": {
-      name: "Claude Opus 5",
-      reasoning: true,
-      tool_call: true,
-      attachment: true,
-      temperature: false,
-      limit: { context: 1_000_000, output: 128_000 },
-      cost: cost("opus"),
-      modalities: {
-        input: ["text", "image", "pdf"] as Array<"text" | "image" | "pdf">,
-        output: ["text"] as Array<"text">,
-      },
-      options: { effort: "high", refusalFallback: "default" },
-      ...effortVariants,
-    },
-    "claude-opus-5-5": {
-      name: "Claude Opus 5.5",
-      reasoning: true,
-      tool_call: true,
-      attachment: true,
-      temperature: false,
-      limit: { context: 1_000_000, output: 128_000 },
-      cost: cost("opus55"),
-      modalities: {
-        input: ["text", "image", "pdf"] as Array<"text" | "image" | "pdf">,
-        output: ["text"] as Array<"text">,
-      },
-      options: { effort: "medium", refusalFallback: "default" },
-      ...effortVariants,
-    },
-    /**
-     * Fable 5 — Anthropic's most capable widely released model (released 2026-06-09).
-     *
-     * First publicly available Mythos-class model; sits above the Opus family.
-     * 1M context window, up to 128K output. Pricing $10/$50 per MTok (double Opus 4.8).
-     *
-     * Adaptive thinking is always-on (the only thinking mode); raw chain-of-thought
-     * is never returned (thinking blocks are summarized or omitted). Uses the same
-     * effort levels as Opus 4.8 (low/medium/high/xhigh/max).
-     *
-     * Safety classifiers can decline requests in cyber/bio/frontier_llm/reasoning_extraction
-     * domains, returning stop_reason: "refusal" (HTTP 200). Per Anthropic's recommendation
-     * we fall back to Claude Opus 4.8 server-side (`refusalFallback` option → `fallbacks`
-     * request param). Disable with `"refusalFallback": false` in the model options of your
-     * opencode.json, or point it at a different model. See RESEARCH.md / model.ts.
-     */
-    "claude-fable-5": {
-      name: "Claude Fable 5",
-      reasoning: true,
-      tool_call: true,
-      attachment: true,
-      temperature: false,
-      limit: { context: 1_000_000, output: 128_000 },
-      cost: cost("fable"),
-      modalities: {
-        input: ["text", "image", "pdf"] as Array<"text" | "image" | "pdf">,
-        output: ["text"] as Array<"text">,
-      },
-      options: { effort: "medium", refusalFallback: "claude-opus-4-8" },
-      ...effortVariants,
-    },
-    "claude-fable-5-1": {
-      name: "Claude Fable 5.1",
-      reasoning: true,
-      tool_call: true,
-      attachment: true,
-      temperature: false,
-      limit: { context: 1_000_000, output: 128_000 },
-      cost: cost("fable51"),
-      modalities: {
-        input: ["text", "image", "pdf"] as Array<"text" | "image" | "pdf">,
-        output: ["text"] as Array<"text">,
-      },
-      options: { effort: "high", refusalFallback: "default" },
-      ...effortVariants,
-    },
+    // Haiku's listed base rates apply up to 100K input tokens.
+    "claude-haiku-5-5": model("Claude Haiku 5.5", "haiku55"),
+    "claude-sonnet-5": model("Claude Sonnet 5", "sonnet5", "high", null),
+    "claude-sonnet-5-5": model("Claude Sonnet 5.5", "sonnet55"),
+    "claude-sonnet-5-6": model("Claude Sonnet 5.6", "sonnet55"),
+    "claude-opus-4-8": model("Claude Opus 4.8", "opus", "medium", null, true),
+    "claude-opus-5": model("Claude Opus 5", "opus", "high"),
+    "claude-opus-5-5": model("Claude Opus 5.5", "opus55"),
+    "claude-opus-5-6": model("Claude Opus 5.6", "opus55"),
+    "claude-fable-5": model("Claude Fable 5", "fable", "medium", "claude-opus-4-8"),
+    "claude-fable-5-1": model("Claude Fable 5.1", "fable51", "high"),
+    "claude-fable-5-2": model("Claude Fable 5.2", "fable52"),
   }
 }
 
@@ -512,10 +408,17 @@ export function createAnthropicSDK(
       const bodyText = await resp.clone().text()
       const isLongContextLimit = bodyText.includes("Extra usage is required for long context")
 
-      const isSubscriptionLimit =
-        isLongContextLimit || unifiedStatus === "over_limit" || retryAfter > 120
+      // Model-specific credits are separate from the subscription reset window.
+      let creditsRequired = false
+      try {
+        creditsRequired = JSON.parse(bodyText)?.error?.details?.error_code === "credits_required"
+      } catch {
+        // A proxy can return a non-JSON 429. Keep the header-based handling.
+      }
+      const skipRetry =
+        creditsRequired || isLongContextLimit || unifiedStatus === "over_limit" || retryAfter > 120
 
-      if (isSubscriptionLimit) {
+      if (skipRetry) {
         const retryHeaders = new Headers(resp.headers)
         retryHeaders.set("x-should-retry", "false")
         return new Response(bodyText, {

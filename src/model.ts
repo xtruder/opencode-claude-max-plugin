@@ -9,6 +9,7 @@ import type {
   SharedV3Warning,
 } from "@ai-sdk/provider"
 import type Anthropic from "@anthropic-ai/sdk"
+import { APICallError } from "@ai-sdk/provider"
 import { APIError, RateLimitError } from "@anthropic-ai/sdk"
 import { createHash, randomBytes } from "node:crypto"
 import {
@@ -34,11 +35,25 @@ type DoStreamResult = LanguageModelV3StreamResult
  * automatically on transient 429s — if we still get one here, it's likely
  * a subscription limit.
  */
-function handleApiError(error: unknown): never {
+function handleApiError(error: unknown, baseURL: string): never {
   if (error instanceof RateLimitError || (error instanceof APIError && error.status === 429)) {
     const h = (error as any).headers
     const getHeader = (name: string): string | null => h?.get?.(name) ?? h?.[name] ?? null
     const errorMsg = (error as any).error?.error?.message ?? (error as any).message ?? ""
+
+    if ((error as any).error?.error?.details?.error_code === "credits_required") {
+      // OpenCode retries generic provider errors independently of the Anthropic SDK.
+      throw new APICallError({
+        message: CREDITS_REQUIRED_MESSAGE,
+        // OpenCode reconstructs HTTP errors from the response body and status.
+        // Expose only the translated message, never account or payment details.
+        responseBody: JSON.stringify({ error: { message: CREDITS_REQUIRED_MESSAGE } }),
+        url: `${baseURL}/v1/messages`,
+        requestBodyValues: undefined,
+        statusCode: 429,
+        isRetryable: false,
+      })
+    }
 
     // Check for long context billing requirement (needs "extra usage" enabled)
     if (errorMsg.includes("Extra usage is required for long context")) {
@@ -73,6 +88,9 @@ function handleApiError(error: unknown): never {
   }
   throw error
 }
+
+export const CREDITS_REQUIRED_MESSAGE =
+  "This Claude model requires usage credits. Switch models or add credits."
 
 /**
  * Build a clear error for a classifier refusal.
@@ -136,7 +154,7 @@ export const FALLBACK_BETAS_HEADER = "x-anthropic-sdk-fallback-betas"
  */
 const BILLING_SYSTEM_BLOCK = {
   type: "text" as const,
-  text: "x-anthropic-billing-header: cc_version=2.1.286.ee5; cc_entrypoint=sdk-cli;",
+  text: "x-anthropic-billing-header: cc_version=2.1.358.a3e; cc_entrypoint=sdk-cli;",
 }
 
 /**
@@ -181,6 +199,8 @@ function usesAdaptiveThinking(apiModelId: string): boolean {
 
 function defaultEffort(apiModelId: string): string {
   if (
+    apiModelId.includes("claude-opus-5-6") ||
+    apiModelId.includes("claude-sonnet-5-6") ||
     apiModelId.includes("claude-opus-5-5") ||
     apiModelId.includes("claude-sonnet-5-5") ||
     apiModelId.includes("claude-haiku-5-5")
@@ -491,7 +511,7 @@ export class AnthropicSDKModel implements LanguageModelV3 {
         this.buildRequestOptions(options.abortSignal, needsFallbackBetas),
       )) as Anthropic.Message
     } catch (error) {
-      handleApiError(error)
+      handleApiError(error, this.client.baseURL)
     }
 
     // pause_turn auto-continuation: resend the conversation (with the paused
@@ -510,7 +530,7 @@ export class AnthropicSDKModel implements LanguageModelV3 {
           this.buildRequestOptions(options.abortSignal, needsFallbackBetas),
         )) as Anthropic.Message
       } catch (error) {
-        handleApiError(error)
+        handleApiError(error, this.client.baseURL)
       }
     }
     if (isPauseTurn(response.stop_reason)) {
@@ -703,7 +723,7 @@ export class AnthropicSDKModel implements LanguageModelV3 {
           request: { body: params },
         }
       }
-      handleApiError(error)
+      handleApiError(error, this.client.baseURL)
     }
 
     // pause_turn auto-continuation: re-issue the request (with any partial
